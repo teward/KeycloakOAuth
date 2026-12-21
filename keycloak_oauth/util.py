@@ -8,6 +8,39 @@ import secrets
 from string import ascii_letters, digits
 
 
+class Secret:
+    """
+    Holds a sensitive string (password, client secret, token) so that repr(), str(),
+    vars(obj) dumps, tracebacks with locals and debugger views show a mask instead of the
+    value. Call reveal() at the point the raw value is actually needed.
+    """
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str):
+        self._value = value
+
+    def reveal(self) -> str:
+        return self._value
+
+    def __bool__(self) -> bool:
+        return bool(self._value)
+
+    def __repr__(self) -> str:
+        return "Secret('**********')"
+
+    __str__ = __repr__
+
+    def __reduce__(self):
+        # Refuse pickling so secrets are not written to disk or caches by accident.
+        raise TypeError("Secret values cannot be pickled.")
+
+
+def safe_text(value, limit: int = 200) -> str:
+    """Strip control characters (e.g. terminal escape sequences) from server-supplied text."""
+    text = "".join(c for c in str(value) if c.isprintable())
+    return text[:limit]
+
+
 def generate_random_string(length: int = 32) -> str:
     """
     Helper function used to generate random cryptographically-safe strings

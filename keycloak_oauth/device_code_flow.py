@@ -1,13 +1,14 @@
 import time
-from datetime import datetime
 
-import pyqrcode
+import segno
 
 from ._base import BaseAuthHandler, DEFAULT_TIMEOUT
-from .util import token_expiry
+from .util import safe_text
 
 
 class DeviceCodeFlow(BaseAuthHandler):
+    _repr_name = "KeycloakOAuth.DeviceCodeFlow"
+
     # noinspection PyTypeChecker
     def __init__(self, auth_server: str, realm: str, client_id: str, client_secret: str,
                  allow_insecure_http: bool = False, expected_issuer: str | None = None,
@@ -15,12 +16,6 @@ class DeviceCodeFlow(BaseAuthHandler):
         super().__init__(auth_server, realm, client_id, client_secret,
                          allow_insecure_http=allow_insecure_http,
                          expected_issuer=expected_issuer, timeout=timeout)
-
-        # Initialize certain properties as Empty
-        self._access_token: str = None
-        self._access_token_expiry: datetime = None
-        self._refresh_token: str = None
-        self._refresh_token_expiry: datetime = None
 
         self._device_code_endpoint = self._trusted_endpoint('device_authorization_endpoint')
 
@@ -34,7 +29,12 @@ class DeviceCodeFlow(BaseAuthHandler):
             raise RuntimeError("Unable to start device authorization: the auth server returned "
                                f"HTTP {req.status_code}.")
 
-        return req.json()
+        user_code = req.json()
+        # The user is sent to this URL to log in, so it must be the auth server's own page.
+        if not self._same_origin_as_issuer(user_code["verification_uri_complete"]):
+            raise RuntimeError("Refusing to show a verification URL that is not on the "
+                               "issuer's origin.")
+        return user_code
 
     def authenticate(self) -> dict:
         self._clean_session()
@@ -44,17 +44,18 @@ class DeviceCodeFlow(BaseAuthHandler):
         input("Press Enter to generate the QR code, URL, and user code.")
 
         user_code = self._get_user_code()
-        qr = pyqrcode.create(user_code["verification_uri_complete"])
-        print(qr.terminal(quiet_zone=1))
-        print(f"URL: {user_code["verification_uri_complete"]}")
+        verification_url = safe_text(user_code["verification_uri_complete"], limit=2048)
+        segno.make(verification_url).terminal(border=1, compact=True)
+        print(f"URL: {verification_url}")
         # RFC 8628 section 3.2: show the user_code. The device_code is the secret this client
         # polls with and must never be displayed or logged.
-        print(f"User code: {user_code["user_code"]}\n")
+        print(f"User code: {safe_text(user_code['user_code'])}\n")
 
         print("Waiting for authentication to complete...")
 
-        # RFC 8628 section 3.5 polling rules.
-        interval = int(user_code.get("interval", 5))
+        # RFC 8628 section 3.5 polling rules. The interval has a floor so a bad server
+        # value cannot turn this into a tight request loop.
+        interval = max(int(user_code.get("interval", 5)), 1)
         deadline = time.monotonic() + int(user_code["expires_in"])
         while time.monotonic() < deadline:
             time.sleep(interval)
@@ -68,12 +69,7 @@ class DeviceCodeFlow(BaseAuthHandler):
             body = token_request.json()
 
             if token_request.status_code == 200 and "access_token" in body:
-                self._access_token = body['access_token']
-                self._access_token_expiry = token_expiry(self._access_token)
-
-                self._refresh_token = body.get('refresh_token')
-                self._refresh_token_expiry = (token_expiry(self._refresh_token)
-                                              if self._refresh_token else None)
+                self._store_tokens(body)
                 return body
 
             error = body.get("error")
@@ -86,6 +82,6 @@ class DeviceCodeFlow(BaseAuthHandler):
                 raise RuntimeError("The user denied the device authorization request.")
             if error == "expired_token":
                 break
-            raise RuntimeError(f"Unable to authenticate: {error or 'unknown error'}.")
+            raise RuntimeError(f"Unable to authenticate: {safe_text(error or 'unknown error')}.")
 
         raise RuntimeError("Device login timed out, restart auth process.")
