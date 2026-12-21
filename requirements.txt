@@ -1,2 +1,2 @@
-requests
-pyqrcode
+requests>=2.32.4
+segno>=1.6

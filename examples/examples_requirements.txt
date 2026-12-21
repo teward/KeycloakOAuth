@@ -1,3 +1,2 @@
 keycloak-oauth-system
-requests
-pyqrcode
+requests>=2.32.4
