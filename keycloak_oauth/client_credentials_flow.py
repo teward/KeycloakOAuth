@@ -1,22 +1,23 @@
 from datetime import datetime, timezone
 
-from ._base import BaseAuthHandler
+from ._base import BaseAuthHandler, DEFAULT_TIMEOUT
 from .util import jwt_decode
 
 
 class ClientCredentialsFlow(BaseAuthHandler):
     # noinspection PyTypeChecker
-    def __init__(self, auth_server: str, realm: str, client_id: str, client_secret: str):
-        super().__init__(auth_server, realm, client_id, client_secret)
+    def __init__(self, auth_server: str, realm: str, client_id: str, client_secret: str,
+                 allow_insecure_http: bool = False, expected_issuer: str | None = None,
+                 timeout: float = DEFAULT_TIMEOUT):
+        super().__init__(auth_server, realm, client_id, client_secret,
+                         allow_insecure_http=allow_insecure_http,
+                         expected_issuer=expected_issuer, timeout=timeout)
 
         # Initialize certain properties
         self._access_token: str = None
         self._access_token_expiry: datetime = None
         self._refresh_token: str = None
         self._refresh_token_expiry: datetime = None
-
-        # Get the token endpoint.
-        self._token_endpoint = self._openid_config["token_endpoint"]
 
         self._auth_parameters = {
             "grant_type": "client_credentials",
@@ -76,7 +77,7 @@ class ClientCredentialsFlow(BaseAuthHandler):
         self._clean_session()
 
         data = dict(self._auth_parameters)
-        token_request = self._session.post(
+        token_request = self._post(
             self.token_endpoint, data=data, allow_redirects=False
         )
 
@@ -111,7 +112,7 @@ class ClientCredentialsFlow(BaseAuthHandler):
             "client_secret": self.client_secret
         }
 
-        refresh_req = self._session.post(self.token_endpoint, data=data, allow_redirects=False)
+        refresh_req = self._post(self.token_endpoint, data=data, allow_redirects=False)
 
         if refresh_req.status_code != 200:
             raise RuntimeError("Unable to refresh token.")

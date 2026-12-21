@@ -35,20 +35,43 @@ def generate_pkce(length: int = 64) -> dict[str, str]:
 
 
 def jwt_decode(jwt: str) -> dict:
+    """
+    Decode a JWT's payload WITHOUT verifying its signature.
+
+    Only use the result for local hints such as expiry times. Never base an authorization
+    decision on it; the auth server (or a proper JWKS signature check) is the authority.
+    """
     _, payload, _ = jwt.split('.')
-    data = payload + "=" * (4 - len(jwt) % 4)
-    decoded = base64.b64decode(data).decode('utf-8')
+    # JWTs use unpadded base64url (RFC 7515 section 2); restore padding for the payload only.
+    data = payload + "=" * (-len(payload) % 4)
+    decoded = base64.urlsafe_b64decode(data).decode('utf-8')
     return json.loads(decoded)
 
 
+def token_expiry(token: str) -> datetime | None:
+    """
+    Return a token's 'exp' as an aware UTC datetime, or None if the token carries no expiry
+    (Keycloak offline tokens use exp=0 or omit it).
+    """
+    exp = int(jwt_decode(token).get('exp') or 0)
+    return datetime.fromtimestamp(exp, tz=timezone.utc) if exp else None
+
+
+def is_expired(expiry: datetime | None) -> bool:
+    return expiry is not None and expiry < datetime.now(tz=timezone.utc)
+
+
 def token_is_valid(token: str) -> tuple[bool, str | None]:
+    """
+    Local, UNVERIFIED check of a token's expiry. This does not check the signature, issuer
+    or audience, so it is not a security check: a forged token will pass it.
+    """
     # noinspection PyBroadException
     try:
-        jwt = jwt_decode(token)
+        expiry = token_expiry(token)
     except Exception:
         return False, "Token could not be decoded"
-    expiry = datetime.fromtimestamp(int(jwt['exp']), tz=timezone.utc)
-    if expiry < datetime.now(tz=timezone.utc):
+    if is_expired(expiry):
         return False, "Expired"
 
     return True, "Presumed valid, but can only be confirmed against the auth server."
